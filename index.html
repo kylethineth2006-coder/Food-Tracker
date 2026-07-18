@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>The Daily Plate — Food Tracker</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; padding: 0; background: #1E1C19; }
+  * { box-sizing: border-box; }
+</style>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+
+const { useState, useEffect, useRef } = React;
+
+// ---- helpers ----
+const uid = () => Math.random().toString(36).slice(2, 10);
+const todayKey = (d = new Date()) => d.toISOString().slice(0, 10);
+const prettyDate = (key) => {
+  const d = new Date(key + "T00:00:00");
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+};
+
+const MEAL_ORDER = ["Breakfast", "Lunch", "Dinner", "Snack"];
+const DEFAULT_GOALS = { calories: 2200, protein: 140, carbs: 240, fat: 70 };
+
+// ---- localStorage-backed persistence (swap for a backend later if you want cross-device sync) ----
+const store = {
+  get(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  },
+};
+
+function FoodTracker() {
+  const [date, setDate] = useState(todayKey());
+  const [entries, setEntries] = useState(() => store.get("ft_entries", {}));
+  const [goals, setGoals] = useState(() => store.get("ft_goals", DEFAULT_GOALS));
+  const [showGoals, setShowGoals] = useState(false);
+  const [form, setForm] = useState({ name: "", meal: "Breakfast", calories: "", protein: "", carbs: "", fat: "" });
+  const [error, setError] = useState("");
+  const nameRef = useRef(null);
+
+  const persistEntries = (next) => { setEntries(next); store.set("ft_entries", next); };
+  const persistGoals = (next) => { setGoals(next); store.set("ft_goals", next); };
+
+  const dayEntries = entries[date] || [];
+  const totals = dayEntries.reduce((acc, e) => {
+    acc.calories += Number(e.calories) || 0;
+    acc.protein += Number(e.protein) || 0;
+    acc.carbs += Number(e.carbs) || 0;
+    acc.fat += Number(e.fat) || 0;
+    return acc;
+  }, { calories: 0, protein: 0, carbs: 0, fat: 0 });
+
+  const addEntry = (ev) => {
+    ev.preventDefault();
+    const cal = Number(form.calories);
+    if (!form.name.trim()) { setError("Name the dish first."); nameRef.current?.focus(); return; }
+    if (!form.calories || isNaN(cal) || cal < 0) { setError("Calories needs a number."); return; }
+    setError("");
+    const entry = {
+      id: uid(), name: form.name.trim(), meal: form.meal, calories: cal,
+      protein: Number(form.protein) || 0, carbs: Number(form.carbs) || 0, fat: Number(form.fat) || 0,
+      time: new Date().toISOString(),
+    };
+    persistEntries({ ...entries, [date]: [...dayEntries, entry] });
+    setForm({ name: "", meal: form.meal, calories: "", protein: "", carbs: "", fat: "" });
+    nameRef.current?.focus();
+  };
+
+  const removeEntry = (id) => persistEntries({ ...entries, [date]: dayEntries.filter((e) => e.id !== id) });
+
+  const shiftDate = (delta) => {
+    const d = new Date(date + "T00:00:00");
+    d.setDate(d.getDate() + delta);
+    setDate(todayKey(d));
+  };
+
+  const grouped = MEAL_ORDER.map((m) => ({ meal: m, items: dayEntries.filter((e) => e.meal === m) }))
+    .filter((g) => g.items.length > 0);
+
+  return (
+    <div style={styles.page}>
+      <div style={styles.container}>
+        <header style={styles.header}>
+          <div>
+            <div style={styles.eyebrow}>THE DAILY PLATE — a food ledger</div>
+            <div style={styles.dateRow}>
+              <button style={styles.arrowBtn} onClick={() => shiftDate(-1)} aria-label="Previous day">‹</button>
+              <div style={styles.dateLabel}>{prettyDate(date)}</div>
+              <button style={styles.arrowBtn} onClick={() => shiftDate(1)} aria-label="Next day">›</button>
+            </div>
+          </div>
+          <button style={styles.goalsBtn} onClick={() => setShowGoals((s) => !s)}>
+            {showGoals ? "close targets" : "set targets"}
+          </button>
+        </header>
+
+        {showGoals && (
+          <div style={styles.goalsPanel}>
+            {["calories", "protein", "carbs", "fat"].map((k) => (
+              <label key={k} style={styles.goalField}>
+                <span style={styles.goalLabel}>{k}</span>
+                <input type="number" min="0" value={goals[k]}
+                  onChange={(e) => persistGoals({ ...goals, [k]: Number(e.target.value) || 0 })}
+                  style={styles.goalInput} />
+              </label>
+            ))}
+          </div>
+        )}
+
+        <section style={styles.plateSection}>
+          <PlateVisual totals={totals} goals={goals} />
+          <div style={styles.macroList}>
+            <MacroRow label="Protein" value={totals.protein} goal={goals.protein} unit="g" color={PALETTE.sage} />
+            <MacroRow label="Carbs" value={totals.carbs} goal={goals.carbs} unit="g" color={PALETTE.butter} />
+            <MacroRow label="Fat" value={totals.fat} goal={goals.fat} unit="g" color={PALETTE.clay} />
+          </div>
+        </section>
+
+        <form onSubmit={addEntry} style={styles.form}>
+          <div style={styles.formRow}>
+            <input ref={nameRef} placeholder="what did you eat?" value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              style={{ ...styles.input, flex: "1 1 auto", minWidth: 140 }} />
+            <select value={form.meal} onChange={(e) => setForm({ ...form, meal: e.target.value })} style={styles.select}>
+              {MEAL_ORDER.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+          <div style={styles.formRow}>
+            <NumField placeholder="cal" value={form.calories} onChange={(v) => setForm({ ...form, calories: v })} />
+            <NumField placeholder="protein g" value={form.protein} onChange={(v) => setForm({ ...form, protein: v })} />
+            <NumField placeholder="carbs g" value={form.carbs} onChange={(v) => setForm({ ...form, carbs: v })} />
+            <NumField placeholder="fat g" value={form.fat} onChange={(v) => setForm({ ...form, fat: v })} />
+            <button type="submit" style={styles.addBtn}>add to plate</button>
+          </div>
+          {error && <div style={styles.errorText}>{error}</div>}
+        </form>
+
+        <section style={styles.ledger}>
+          {grouped.length === 0 ? (
+            <div style={styles.empty}>Nothing logged yet today. The plate is clean — add the first item above.</div>
+          ) : (
+            grouped.map((g) => (
+              <div key={g.meal} style={styles.mealGroup}>
+                <div style={styles.mealHeading}>{g.meal}</div>
+                {g.items.map((item) => (
+                  <div key={item.id} style={styles.ledgerRow}>
+                    <span style={styles.itemName}>{item.name}</span>
+                    <span style={styles.dots} />
+                    <span style={styles.itemCal}>{item.calories} cal</span>
+                    <button style={styles.removeBtn} onClick={() => removeEntry(item.id)} aria-label={`Remove ${item.name}`}>×</button>
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </section>
+
+        <footer style={styles.footer}>{totals.calories} of {goals.calories} calories logged</footer>
+      </div>
+    </div>
+  );
+}
+
+function NumField({ placeholder, value, onChange }) {
+  return <input type="number" min="0" inputMode="decimal" placeholder={placeholder} value={value}
+    onChange={(e) => onChange(e.target.value)} style={styles.numInput} />;
+}
+
+function MacroRow({ label, value, goal, unit, color }) {
+  const ratio = Math.max(0, Math.min(1, goal ? value / goal : 0));
+  return (
+    <div style={styles.macroRow}>
+      <div style={styles.macroTop}>
+        <span style={styles.macroLabel}>{label}</span>
+        <span style={styles.macroValue}>{Math.round(value)}<span style={styles.macroUnit}>/{goal}{unit}</span></span>
+      </div>
+      <div style={styles.track}><div style={{ ...styles.fill, width: `${ratio * 100}%`, background: color }} /></div>
+    </div>
+  );
+}
+
+function PlateVisual({ totals, goals }) {
+  const ratio = Math.max(0, Math.min(1, goals.calories ? totals.calories / goals.calories : 0));
+  const r = 78, c = 2 * Math.PI * r, dash = c * ratio;
+  const over = totals.calories > goals.calories;
+  return (
+    <div style={styles.plateWrap}>
+      <svg width="200" height="200" viewBox="0 0 200 200">
+        <circle cx="100" cy="100" r="94" fill={PALETTE.paper} stroke={PALETTE.rim} strokeWidth="2" />
+        <circle cx="100" cy="100" r="84" fill="none" stroke={PALETTE.rim} strokeWidth="1" opacity="0.5" />
+        <circle cx="100" cy="100" r={r} fill="none" stroke={PALETTE.rim} strokeWidth="10" opacity="0.35" />
+        <circle cx="100" cy="100" r={r} fill="none" stroke={over ? PALETTE.clay : PALETTE.ink} strokeWidth="10"
+          strokeDasharray={`${dash} ${c - dash}`} strokeLinecap="round" transform="rotate(-90 100 100)"
+          style={{ transition: "stroke-dasharray 0.4s ease" }} />
+        <text x="100" y="94" textAnchor="middle" style={styles.plateNum}>{Math.round(totals.calories)}</text>
+        <text x="100" y="116" textAnchor="middle" style={styles.plateSub}>of {goals.calories} cal</text>
+      </svg>
+    </div>
+  );
+}
+
+const PALETTE = {
+  bg: "#1E1C19", paper: "#F7F1E4", ink: "#2B2A26", rim: "#8C8272",
+  sage: "#7C9473", butter: "#E3AE1F", clay: "#C1613B", cream: "#FAF7EF", muted: "#B9AF9C",
+};
+
+const styles = {
+  page: { minHeight: "100vh", background: PALETTE.bg, fontFamily: "'Work Sans', sans-serif", color: PALETTE.cream, padding: "24px 14px 60px" },
+  container: { maxWidth: 480, margin: "0 auto" },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 18, gap: 12, flexWrap: "wrap" },
+  eyebrow: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, letterSpacing: "0.12em", color: PALETTE.muted, marginBottom: 6 },
+  dateRow: { display: "flex", alignItems: "center", gap: 10 },
+  dateLabel: { fontFamily: "'Fraunces', serif", fontSize: 24, fontWeight: 600, color: PALETTE.cream },
+  arrowBtn: { background: "none", border: `1px solid ${PALETTE.rim}`, color: PALETTE.cream, width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontSize: 16, lineHeight: 1 },
+  goalsBtn: { background: "none", border: `1px solid ${PALETTE.rim}`, color: PALETTE.muted, borderRadius: 20, padding: "6px 14px", fontSize: 12, fontFamily: "'IBM Plex Mono', monospace", cursor: "pointer" },
+  goalsPanel: { display: "flex", flexWrap: "wrap", gap: 14, background: "rgba(255,255,255,0.04)", border: `1px solid ${PALETTE.rim}`, borderRadius: 10, padding: 14, marginBottom: 18 },
+  goalField: { display: "flex", flexDirection: "column", gap: 4, fontSize: 11 },
+  goalLabel: { textTransform: "uppercase", letterSpacing: "0.08em", color: PALETTE.muted, fontFamily: "'IBM Plex Mono', monospace" },
+  goalInput: { width: 72, background: "transparent", border: `1px solid ${PALETTE.rim}`, color: PALETTE.cream, borderRadius: 6, padding: "5px 8px", fontFamily: "'IBM Plex Mono', monospace" },
+  plateSection: { display: "flex", alignItems: "center", gap: 22, background: "rgba(255,255,255,0.03)", border: `1px solid ${PALETTE.rim}`, borderRadius: 16, padding: 20, marginBottom: 22, flexWrap: "wrap" },
+  plateWrap: { flex: "0 0 auto" },
+  plateNum: { fontFamily: "'Fraunces', serif", fontSize: 30, fontWeight: 600, fill: PALETTE.ink },
+  plateSub: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, fill: PALETTE.rim },
+  macroList: { flex: "1 1 160px", display: "flex", flexDirection: "column", gap: 12 },
+  macroRow: { display: "flex", flexDirection: "column", gap: 4 },
+  macroTop: { display: "flex", justifyContent: "space-between", fontSize: 12 },
+  macroLabel: { color: PALETTE.muted, fontFamily: "'IBM Plex Mono', monospace" },
+  macroValue: { fontFamily: "'IBM Plex Mono', monospace", color: PALETTE.cream },
+  macroUnit: { color: PALETTE.muted },
+  track: { height: 6, borderRadius: 4, background: "rgba(255,255,255,0.08)", overflow: "hidden" },
+  fill: { height: "100%", borderRadius: 4, transition: "width 0.4s ease" },
+  form: { display: "flex", flexDirection: "column", gap: 8, marginBottom: 26 },
+  formRow: { display: "flex", gap: 8, flexWrap: "wrap" },
+  input: { background: "rgba(255,255,255,0.05)", border: `1px solid ${PALETTE.rim}`, borderRadius: 8, padding: "10px 12px", color: PALETTE.cream, fontSize: 14, fontFamily: "'Work Sans', sans-serif" },
+  select: { background: "rgba(255,255,255,0.05)", border: `1px solid ${PALETTE.rim}`, borderRadius: 8, padding: "10px 10px", color: PALETTE.cream, fontSize: 13, fontFamily: "'Work Sans', sans-serif" },
+  numInput: { background: "rgba(255,255,255,0.05)", border: `1px solid ${PALETTE.rim}`, borderRadius: 8, padding: "10px 8px", color: PALETTE.cream, fontSize: 13, width: 78, fontFamily: "'IBM Plex Mono', monospace" },
+  addBtn: { background: PALETTE.butter, color: PALETTE.ink, border: "none", borderRadius: 8, padding: "10px 16px", fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "'Work Sans', sans-serif", marginLeft: "auto" },
+  errorText: { color: PALETTE.clay, fontSize: 12, fontFamily: "'IBM Plex Mono', monospace" },
+  ledger: { display: "flex", flexDirection: "column", gap: 20 },
+  empty: { color: PALETTE.muted, fontSize: 13, fontStyle: "italic", border: `1px dashed ${PALETTE.rim}`, borderRadius: 10, padding: "22px 16px", textAlign: "center" },
+  mealGroup: { display: "flex", flexDirection: "column", gap: 2 },
+  mealHeading: { fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600, color: PALETTE.butter, marginBottom: 4, borderBottom: `1px solid ${PALETTE.rim}`, paddingBottom: 4 },
+  ledgerRow: { display: "flex", alignItems: "baseline", gap: 6, padding: "6px 0", fontFamily: "'IBM Plex Mono', monospace", fontSize: 13 },
+  itemName: { color: PALETTE.cream, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+  dots: { flex: "1 1 auto", borderBottom: `1px dotted ${PALETTE.rim}`, marginBottom: 4 },
+  itemCal: { color: PALETTE.muted, whiteSpace: "nowrap" },
+  removeBtn: { background: "none", border: "none", color: PALETTE.muted, fontSize: 16, cursor: "pointer", lineHeight: 1, padding: "0 2px" },
+  footer: { marginTop: 28, textAlign: "center", fontSize: 11, letterSpacing: "0.06em", color: PALETTE.muted, fontFamily: "'IBM Plex Mono', monospace" },
+};
+
+ReactDOM.createRoot(document.getElementById("root")).render(<FoodTracker />);
+</script>
+</body>
+</html>
